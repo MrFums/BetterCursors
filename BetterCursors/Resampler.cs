@@ -1,8 +1,8 @@
 using System;
-using UnityEngine;
 
 namespace BetterCursors
 {
+    // Plain C# only: on SPT 5.0 every Mathf call crosses into the game, so none are used here.
     internal static class Resampler
     {
         private struct Taps
@@ -11,17 +11,17 @@ namespace BetterCursors
             public float[] Weights;
         }
 
-        public static Color32[] Resize(Color32[] src, int sw, int sh, int dw, int dh)
+        public static Rgba32[] Resize(Rgba32[] src, int sw, int sh, int dw, int dh)
         {
             // premultiplied alpha
             var a = new float[sw * sh * 4];
             for (int i = 0; i < src.Length; i++)
             {
-                float alpha = src[i].a / 255f;
-                a[i * 4] = src[i].r * alpha;
-                a[i * 4 + 1] = src[i].g * alpha;
-                a[i * 4 + 2] = src[i].b * alpha;
-                a[i * 4 + 3] = src[i].a;
+                float alpha = src[i].A / 255f;
+                a[i * 4] = src[i].R * alpha;
+                a[i * 4 + 1] = src[i].G * alpha;
+                a[i * 4 + 2] = src[i].B * alpha;
+                a[i * 4 + 3] = src[i].A;
             }
 
             var across = TapsFor(sw, dw);
@@ -34,7 +34,7 @@ namespace BetterCursors
                     int o = (y * dw + x) * 4;
                     for (int k = 0; k < t.Weights.Length; k++)
                     {
-                        int sx = Mathf.Clamp(t.Start + k, 0, sw - 1);
+                        int sx = Math.Clamp(t.Start + k, 0, sw - 1);
                         int s = (y * sw + sx) * 4;
                         float w = t.Weights[k];
                         b[o] += a[s] * w;
@@ -46,7 +46,7 @@ namespace BetterCursors
             }
 
             var down = TapsFor(sh, dh);
-            var result = new Color32[dw * dh];
+            var result = new Rgba32[dw * dh];
             for (int y = 0; y < dh; y++)
             {
                 var t = down[y];
@@ -55,7 +55,7 @@ namespace BetterCursors
                     float r = 0, g = 0, bl = 0, al = 0;
                     for (int k = 0; k < t.Weights.Length; k++)
                     {
-                        int sy = Mathf.Clamp(t.Start + k, 0, sh - 1);
+                        int sy = Math.Clamp(t.Start + k, 0, sh - 1);
                         int s = (sy * dw + x) * 4;
                         float w = t.Weights[k];
                         r += b[s] * w;
@@ -65,7 +65,7 @@ namespace BetterCursors
                     }
 
                     float inv = al > 0.5f ? 255f / al : 0f;
-                    result[y * dw + x] = new Color32(Byte(r * inv), Byte(g * inv), Byte(bl * inv), Byte(al));
+                    result[y * dw + x] = new Rgba32(Byte(r * inv), Byte(g * inv), Byte(bl * inv), Byte(al));
                 }
             }
 
@@ -99,9 +99,10 @@ namespace BetterCursors
             return taps;
         }
 
+        // same as Mathf.RoundToInt: halves round to even
         private static byte Byte(float v)
         {
-            return (byte)Mathf.Clamp(Mathf.RoundToInt(v), 0, 255);
+            return (byte)Math.Clamp((int)Math.Round(v), 0, 255);
         }
     }
 }

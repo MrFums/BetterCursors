@@ -1,16 +1,20 @@
 # Build output
 bin/
 obj/
+out/
 dist/
-build.ps1
 
 # Editor settings
 .vs/
 .vscode/
 *.user
 
-# Local only: release notes, screenshots and the upload copy
+# Local only: this PC's SPT folder, release notes, screenshots and the upload copy
+spt-path.txt
 Better Cursors Files/
+
+# Throwaway tests, never shipped
+Spike/
 
 # Mod page icon
 BetterCursorsIcon.png

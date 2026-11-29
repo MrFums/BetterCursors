@@ -1,11 +1,12 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
+using BepInEx.Unity.IL2CPP;
 using HarmonyLib;
-using UnityEngine;
 
 namespace BetterCursors
 {
@@ -22,31 +23,34 @@ namespace BetterCursors
     }
 
     [BepInPlugin(Guid, Name, Version)]
-    [BepInDependency("com.SPT.core", BepInDependency.DependencyFlags.HardDependency)]
-    public class Plugin : BaseUnityPlugin
+    [BepInDependency("com.sptushonka.core", BepInDependency.DependencyFlags.SoftDependency)]
+    public class Plugin : BasePlugin
     {
         public const string Guid = "com.fums.bettercursors";
         public const string Name = "Fums-BetterCursors";
-        public const string Version = "1.0.0";
+        public const string Version = "2.0.0";
 
         internal const string Off = "Off";
         internal const string Game = "Game";
 
-        internal static ManualLogSource Log;
+        internal static new ManualLogSource Log;
         internal static string CursorsFolder;
 
         internal static ConfigEntry<string> Set;
         internal static ConfigEntry<int> Size;
         internal static ConfigEntry<DrawMode> Mode;
         internal static ConfigEntry<HoverStyle> Hover;
-        internal static ConfigEntry<Color> Colour;
-        internal static ConfigEntry<Color> HoverColour;
+        internal static ConfigEntry<string> Colour;
+        internal static ConfigEntry<string> HoverColour;
         internal static ConfigEntry<bool> Export;
 
-        private void Awake()
+        internal static Rgba32 Tint;
+        internal static Rgba32 HoverTint;
+
+        public override void Load()
         {
-            Log = Logger;
-            CursorsFolder = Path.Combine(Path.GetDirectoryName(Info.Location) ?? "", "cursors");
+            Log = base.Log;
+            CursorsFolder = Path.Combine(Path.GetDirectoryName(typeof(Plugin).Assembly.Location) ?? "", "cursors");
 
             var sets = Directory.Exists(CursorsFolder)
                 ? Directory.GetDirectories(CursorsFolder).Select(Path.GetFileName).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToArray()
@@ -79,21 +83,18 @@ namespace BetterCursors
                                       + "Hover colour isn't used with Hand.",
                     null,
                     new ConfigurationManagerAttributes { Order = 97 }));
-            Colour = Config.Bind("2. Colour", "Colour", Color.white,
-                new ConfigDescription("The cursor's colour, for every cursor but hover. The light parts of the cursor take the colour "
-                                      + "and dark outlines stay dark, so white leaves it as drawn. "
-                                      + "Click the colour to open its sliders, or type a hex code such as #4da3ff.",
-                    null,
-                    new ConfigurationManagerAttributes { Order = 96, CustomDrawer = ColourField.Draw }));
-            HoverColour = Config.Bind("2. Colour", "Hover colour", (Color)new Color32(0xff, 0xaa, 0x3c, 0xff),
-                new ConfigDescription("The cursor's colour when it's over something you can click, such as an item or a button. "
-                                      + "Only used when Hover style is Normal. "
-                                      + "Click the colour to open its sliders, or type a hex code such as #4da3ff.",
-                    null,
-                    new ConfigurationManagerAttributes { Order = 95, CustomDrawer = ColourField.Draw }));
+            Colour = BindColour("Colour", "#FFFFFF",
+                "The cursor's colour, for every cursor but hover. The light parts of the cursor take the colour "
+                + "and dark outlines stay dark, so white leaves it as drawn.",
+                96, c => Tint = c);
+            HoverColour = BindColour("Hover colour", "#FFAA3C",
+                "The cursor's colour when it's over something you can click, such as an item or a button. "
+                + "Only used when Hover style is Normal.",
+                95, c => HoverTint = c);
             Export = Config.Bind("3. Tools", "Export game cursors", false,
                 new ConfigDescription("Tick to save the game's own cursors as PNG files into cursors/Game Export, "
-                                      + "ready to edit or upscale. Restart the game to pick the folder as a set. "
+                                      + "ready to edit or upscale. Set to true in the config file to export when the game starts. "
+                                      + "Restart the game to pick the folder as a set. "
                                       + "Shown with the config manager's advanced settings.",
                     null,
                     new ConfigurationManagerAttributes { Order = 90, IsAdvanced = true }));
@@ -101,29 +102,63 @@ namespace BetterCursors
             var harmony = new Harmony(Guid);
             try
             {
+                CursorSet.CheckLayout();
                 CursorPatches.Apply(harmony);
             }
             catch (Exception e)
             {
                 harmony.UnpatchSelf();
-                Logger.LogError($"{Name} {Version} could not patch the game, the cursor is left alone: {e}");
+                Log.LogError($"{Name} {Version} could not patch the game, the cursor is left alone: {e}");
                 return;
             }
 
-            Set.SettingChanged += (_, __) => Changed();
-            Size.SettingChanged += (_, __) => Changed();
-            Mode.SettingChanged += (_, __) => CursorPatches.Reapply();
-            Hover.SettingChanged += (_, __) => Changed();
-            Colour.SettingChanged += (_, __) => Changed();
-            HoverColour.SettingChanged += (_, __) => Changed();
-            Export.SettingChanged += (_, __) =>
+            Set.SettingChanged += (_, _) => Changed();
+            Size.SettingChanged += (_, _) => Changed();
+            Mode.SettingChanged += (_, _) => CursorPatches.Reapply();
+            Hover.SettingChanged += (_, _) => Changed();
+            Colour.SettingChanged += (_, _) => Changed();
+            HoverColour.SettingChanged += (_, _) => Changed();
+            Export.SettingChanged += (_, _) =>
             {
                 if (!Export.Value)
                     return;
                 Export.Value = false;
                 CursorSet.ExportGame();
             };
-            Logger.LogInfo($"{Name} {Version} loaded, {sets.Length} cursor set(s) found.");
+            Log.LogInfo($"{Name} {Version} loaded, {sets.Length} cursor set(s) found.");
+        }
+
+        private ConfigEntry<string> BindColour(string key, string fallback, string description, int order, Action<Rgba32> store)
+        {
+            var entry = Config.Bind("2. Colour", key, fallback,
+                new ConfigDescription(description + " Hex, like " + fallback + ".",
+                    null,
+                    new ConfigurationManagerAttributes { Order = order }));
+            var defaultColour = ParseHex(fallback, default, null);
+
+            // registered before the cache is rebuilt in Changed(), so the new colour is in place first
+            void Read() => store(ParseHex(entry.Value, defaultColour, key));
+            entry.SettingChanged += (_, _) => Read();
+            Read();
+            return entry;
+        }
+
+        // #RRGGBB, or #RRGGBBAA with the alpha ignored (the form 1.x saved), the # optional.
+        // Anything else falls back to the default colour.
+        internal static Rgba32 ParseHex(string text, Rgba32 fallback, string key)
+        {
+            string hex = (text ?? "").Trim().TrimStart('#');
+            if ((hex.Length == 6 || hex.Length == 8)
+                && uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint value))
+            {
+                if (hex.Length == 8)
+                    value >>= 8;
+                return new Rgba32((byte)(value >> 16), (byte)(value >> 8), (byte)value, 255);
+            }
+
+            if (key != null)
+                Log.LogWarning($"\"{text}\" isn't a colour for {key}, using the default. Use hex like #4DA3FF.");
+            return fallback;
         }
 
         private static void Changed()

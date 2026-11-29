@@ -2,7 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using EFT.UI;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -12,6 +15,18 @@ namespace BetterCursors
     {
         public Texture2D Texture;
         public Vector2 HotSpot;
+    }
+
+    // A point given as a fraction of the image, from the top left.
+    internal struct Spot
+    {
+        public float X, Y;
+
+        public Spot(float x, float y)
+        {
+            X = x;
+            Y = y;
+        }
     }
 
     internal static class CursorSet
@@ -36,8 +51,16 @@ namespace BetterCursors
 
         private static readonly Dictionary<ECursorType, BuiltCursor> Cache = new Dictionary<ECursorType, BuiltCursor>();
         private static readonly List<Texture2D> Retired = new List<Texture2D>();
-        private static Dictionary<string, Vector2> _hotSpots;
+        private static readonly HashSet<string> Logged = new HashSet<string>();
+        private static Dictionary<string, Spot> _hotSpots;
         private static string _cacheKey;
+
+        // Rgba32 arrays are copied straight into the game's Color32 arrays, so both must be 4 bytes
+        public static void CheckLayout()
+        {
+            if (Unsafe.SizeOf<Color32>() != 4 || Unsafe.SizeOf<Rgba32>() != 4)
+                throw new InvalidOperationException($"Color32 is {Unsafe.SizeOf<Color32>()} bytes, expected 4.");
+        }
 
         public static void Invalidate()
         {
@@ -66,9 +89,9 @@ namespace BetterCursors
         public static BuiltCursor Get(ECursorType type, CursorSwitcher.CursorData game)
         {
             bool handHover = type == ECursorType.Hover && Plugin.Hover.Value == HoverStyle.Hand;
-            var tint = type == ECursorType.Hover && !handHover ? Plugin.HoverColour.Value : Plugin.Colour.Value;
+            var tint = type == ECursorType.Hover && !handHover ? Plugin.HoverTint : Plugin.Tint;
             var key = Plugin.Set.Value + "|" + Plugin.Size.Value + "|" + Plugin.Hover.Value + "|"
-                      + ColorUtility.ToHtmlStringRGB(Plugin.Colour.Value) + ColorUtility.ToHtmlStringRGB(Plugin.HoverColour.Value);
+                      + Hex(Plugin.Tint) + Hex(Plugin.HoverTint);
             if (_cacheKey != key)
             {
                 Invalidate();
@@ -76,12 +99,18 @@ namespace BetterCursors
             }
 
             if (Cache.TryGetValue(type, out var built))
-                return built;
+            {
+                // null means "use the game's"; a texture Unity has destroyed gets built again
+                if (built == null || (bool)built.Texture)
+                    return built;
+                Cache.Remove(type);
+                Plugin.Log.LogWarning($"The {type} cursor's texture was unloaded by the game, building it again.");
+            }
 
             var shape = type == ECursorType.Hover ? handHover ? ECursorType.Hand : ECursorType.Idle : type;
             var source = game;
-            if (shape != type && CursorSwitcher._cursors != null
-                && CursorSwitcher._cursors.TryGetValue(shape, out var other) && other != null)
+            var cursors = CursorSwitcher._cursors;
+            if (shape != type && cursors != null && cursors.TryGetValue(shape, out var other) && other != null)
                 source = other;
 
             try
@@ -96,10 +125,13 @@ namespace BetterCursors
 
             if (built != null || source?.Texture != null)
                 Cache[type] = built;
+            if (built != null)
+                LogOnce("built " + type, $"Built the {type} cursor from {Plugin.Set.Value}: {built.Texture.width}x{built.Texture.height}, "
+                                         + $"hot spot {built.HotSpot.x},{built.HotSpot.y}.");
             return built;
         }
 
-        private static BuiltCursor FromSet(ECursorType type, Color tint)
+        private static BuiltCursor FromSet(ECursorType type, Rgba32 tint)
         {
             if (!FileNames.TryGetValue(type, out var name))
                 return null;
@@ -116,68 +148,77 @@ namespace BetterCursors
             if (!File.Exists(path))
                 return null;
 
-            var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-            try
+            var pixels = Png.Decode(File.ReadAllBytes(path), out int w, out int h, out string error);
+            if (pixels == null)
             {
-                if (!texture.LoadImage(File.ReadAllBytes(path), false))
-                {
-                    Plugin.Log.LogWarning($"{path} is not an image the game can read.");
-                    return null;
-                }
+                Plugin.Log.LogWarning($"{path} can't be used as a cursor: {error}. Save it as a normal PNG.");
+                return null;
+            }
 
-                var pixels = texture.GetPixels32();
-                int w = texture.width, h = texture.height;
-                float scale = Plugin.Size.Value / (float)Math.Max(w, h);
-                return Build(name, pixels, w, h, scale, HotSpotFraction(folder, name, type), tint);
-            }
-            finally
-            {
-                Object.Destroy(texture);
-            }
+            float scale = Plugin.Size.Value / (float)Math.Max(w, h);
+            return Build(name, pixels, w, h, scale, HotSpotFraction(folder, name, type), tint);
         }
 
-        private static BuiltCursor FromGame(CursorSwitcher.CursorData game, Color tint)
+        private static BuiltCursor FromGame(CursorSwitcher.CursorData game, Rgba32 tint)
         {
             var source = game?.Texture;
             if (source == null)
                 return null;
 
-            var pixels = ReadPixels(source);
             int w = source.width, h = source.height;
+            var pixels = ReadPixels(source, w, h);
+            var hot = game.HotSpot;
+            LogOnce("game " + source.name, $"Game cursor {source.name}: {w}x{h}, hot spot {hot.x},{hot.y}, readable {source.isReadable}.");
             float scale = Plugin.Size.Value / GameArrowHeight;
-            return Build(source.name, pixels, w, h, scale, new Vector2(game.HotSpot.x / w, game.HotSpot.y / h), tint);
+            return Build(source.name, pixels, w, h, scale, new Spot(hot.x / w, hot.y / h), tint);
         }
 
-        private static BuiltCursor Build(string name, Color32[] pixels, int w, int h, float scale, Vector2 hotSpot, Color tint)
+        private static BuiltCursor Build(string name, Rgba32[] pixels, int w, int h, float scale, Spot hotSpot, Rgba32 tint)
         {
             Multiply(pixels, tint);
 
-            int dw = Math.Max(1, Mathf.RoundToInt(w * scale));
-            int dh = Math.Max(1, Mathf.RoundToInt(h * scale));
-            var texture = new Texture2D(dw, dh, TextureFormat.RGBA32, false)
-            {
-                name = "BetterCursors_" + name,
-                filterMode = FilterMode.Bilinear,
-                wrapMode = TextureWrapMode.Clamp
-            };
-            texture.SetPixels32(dw == w && dh == h ? pixels : Resampler.Resize(pixels, w, h, dw, dh));
+            int dw = Math.Max(1, (int)Math.Round(w * scale));
+            int dh = Math.Max(1, (int)Math.Round(h * scale));
+            var texture = ToTexture(dw == w && dh == h ? pixels : Resampler.Resize(pixels, w, h, dw, dh), dw, dh);
+            texture.name = "BetterCursors_" + name;
+            texture.filterMode = FilterMode.Bilinear;
+            texture.wrapMode = TextureWrapMode.Clamp;
+            // the mod's own references don't keep it alive on IL2CPP, so stop scene changes unloading it
+            texture.hideFlags = HideFlags.DontUnloadUnusedAsset;
 
-            texture.Apply(false, false);
-            var spot = new Vector2(Mathf.Clamp(Mathf.Round(hotSpot.x * dw), 0, dw - 1), Mathf.Clamp(Mathf.Round(hotSpot.y * dh), 0, dh - 1));
+            Vector2 spot = default;
+            spot.x = Math.Clamp((float)Math.Round(hotSpot.X * dw), 0, dw - 1);
+            spot.y = Math.Clamp((float)Math.Round(hotSpot.Y * dh), 0, dh - 1);
             return new BuiltCursor { Texture = texture, HotSpot = spot };
         }
 
-        private static void Multiply(Color32[] pixels, Color colour)
+        private static Texture2D ToTexture(Rgba32[] pixels, int w, int h)
         {
-            Color32 c = colour;
+            var texture = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            var colours = new Il2CppStructArray<Color32>(pixels.Length);
+            MemoryMarshal.Cast<Rgba32, Color32>(pixels).CopyTo(colours.AsSpan());
+            texture.SetPixels32(colours);
+            texture.Apply(false, false);
+            return texture;
+        }
+
+        private static Rgba32[] FromColours(Il2CppStructArray<Color32> colours)
+        {
+            var pixels = new Rgba32[colours.Length];
+            MemoryMarshal.Cast<Color32, Rgba32>(colours.AsSpan()).CopyTo(pixels);
+            return pixels;
+        }
+
+        private static void Multiply(Rgba32[] pixels, Rgba32 c)
+        {
             for (int i = 0; i < pixels.Length; i++)
             {
                 var p = pixels[i];
-                pixels[i] = new Color32((byte)(p.r * c.r / 255), (byte)(p.g * c.g / 255), (byte)(p.b * c.b / 255), p.a);
+                pixels[i] = new Rgba32((byte)(p.R * c.R / 255), (byte)(p.G * c.G / 255), (byte)(p.B * c.B / 255), p.A);
             }
         }
 
-        private static Vector2 HotSpotFraction(string folder, string name, ECursorType type)
+        private static Spot HotSpotFraction(string folder, string name, ECursorType type)
         {
             if (_hotSpots == null)
                 _hotSpots = ReadHotSpots(Path.Combine(folder, HotSpotFile));
@@ -190,17 +231,17 @@ namespace BetterCursors
                 case ECursorType.StretchVertical:
                 case ECursorType.StretchCorner:
                 case ECursorType.StretchCorner2:
-                    return new Vector2(0.5f, 0.5f);
+                    return new Spot(0.5f, 0.5f);
                 case ECursorType.Hand:
-                    return new Vector2(0.45f, 0.1f);
+                    return new Spot(0.45f, 0.1f);
                 default:
-                    return Vector2.zero;
+                    return new Spot(0f, 0f);
             }
         }
 
-        private static Dictionary<string, Vector2> ReadHotSpots(string path)
+        private static Dictionary<string, Spot> ReadHotSpots(string path)
         {
-            var spots = new Dictionary<string, Vector2>(StringComparer.OrdinalIgnoreCase);
+            var spots = new Dictionary<string, Spot>(StringComparer.OrdinalIgnoreCase);
             if (!File.Exists(path))
                 return spots;
 
@@ -220,19 +261,18 @@ namespace BetterCursors
                     continue;
                 }
 
-                spots[parts[0].Trim()] = new Vector2(Mathf.Clamp01(x), Mathf.Clamp01(y));
+                spots[parts[0].Trim()] = new Spot(Math.Clamp(x, 0f, 1f), Math.Clamp(y, 0f, 1f));
             }
 
             return spots;
         }
 
-        private static Color32[] ReadPixels(Texture2D source)
+        private static Rgba32[] ReadPixels(Texture2D source, int w, int h)
         {
             if (source.isReadable)
-                return source.GetPixels32();
+                return FromColours(source.GetPixels32());
 
             // game textures aren't readable
-            int w = source.width, h = source.height;
             var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Default);
             var previous = RenderTexture.active;
             var copy = new Texture2D(w, h, TextureFormat.RGBA32, false);
@@ -242,7 +282,7 @@ namespace BetterCursors
                 RenderTexture.active = rt;
                 copy.ReadPixels(new Rect(0, 0, w, h), 0, 0);
                 copy.Apply(false, false);
-                return copy.GetPixels32();
+                return FromColours(copy.GetPixels32());
             }
             finally
             {
@@ -271,25 +311,27 @@ namespace BetterCursors
                     continue;
 
                 var source = data.Texture;
-                var png = new Texture2D(source.width, source.height, TextureFormat.RGBA32, false);
-                try
-                {
-                    png.SetPixels32(ReadPixels(source));
-                    png.Apply(false, false);
-                    File.WriteAllBytes(Path.Combine(folder, pair.Value + ".png"), png.EncodeToPNG());
-                }
-                finally
-                {
-                    Object.Destroy(png);
-                }
+                int w = source.width, h = source.height;
+                File.WriteAllBytes(Path.Combine(folder, pair.Value + ".png"), Png.Encode(ReadPixels(source, w, h), w, h));
 
-                lines.Add(string.Format(CultureInfo.InvariantCulture, "{0} = {1:0.####}, {2:0.####}",
-                    pair.Value, data.HotSpot.x / source.width, data.HotSpot.y / source.height));
+                var hot = data.HotSpot;
+                lines.Add(string.Format(CultureInfo.InvariantCulture, "{0} = {1:0.####}, {2:0.####}", pair.Value, hot.x / w, hot.y / h));
                 saved++;
             }
 
             File.WriteAllLines(Path.Combine(folder, HotSpotFile), lines);
             Plugin.Log.LogInfo($"Saved {saved} game cursors to {folder}.");
+        }
+
+        internal static string Hex(Rgba32 c)
+        {
+            return c.R.ToString("X2") + c.G.ToString("X2") + c.B.ToString("X2");
+        }
+
+        internal static void LogOnce(string key, string message)
+        {
+            if (Logged.Add(key))
+                Plugin.Log.LogInfo(message);
         }
     }
 }
