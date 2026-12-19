@@ -28,7 +28,7 @@ namespace BetterCursors
     {
         public const string Guid = "com.fums.bettercursors";
         public const string Name = "Fums-BetterCursors";
-        public const string Version = "2.0.0";
+        public const string Version = "1.0.0";
 
         internal const string Off = "Off";
         internal const string Game = "Game";
