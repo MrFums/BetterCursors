@@ -9,8 +9,9 @@ dist/
 .vscode/
 *.user
 
-# Local only: this PC's SPT folder, release notes, screenshots and the upload copy
+# Local only: this PC's SPT folders, release notes, screenshots and the upload copy
 spt-path.txt
+spt41-path.txt
 Better Cursors Files/
 
 # Throwaway tests, never shipped

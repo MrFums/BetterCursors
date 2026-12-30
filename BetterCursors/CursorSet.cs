@@ -2,10 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using EFT.UI;
-using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -54,13 +51,7 @@ namespace BetterCursors
         private static readonly HashSet<string> Logged = new HashSet<string>();
         private static Dictionary<string, Spot> _hotSpots;
         private static string _cacheKey;
-
-        // Rgba32 arrays are copied straight into the game's Color32 arrays, so both must be 4 bytes
-        public static void CheckLayout()
-        {
-            if (Unsafe.SizeOf<Color32>() != 4 || Unsafe.SizeOf<Rgba32>() != 4)
-                throw new InvalidOperationException($"Color32 is {Unsafe.SizeOf<Color32>()} bytes, expected 4.");
-        }
+        private static bool _started;
 
         public static void Invalidate()
         {
@@ -148,7 +139,7 @@ namespace BetterCursors
             if (!File.Exists(path))
                 return null;
 
-            var pixels = Png.Decode(File.ReadAllBytes(path), out int w, out int h, out string error);
+            var pixels = Pixels.Load(path, out int w, out int h, out string error);
             if (pixels == null)
             {
                 Plugin.Log.LogWarning($"{path} can't be used as a cursor: {error}. Save it as a normal PNG.");
@@ -183,7 +174,7 @@ namespace BetterCursors
             texture.name = "BetterCursors_" + name;
             texture.filterMode = FilterMode.Bilinear;
             texture.wrapMode = TextureWrapMode.Clamp;
-            // the mod's own references don't keep it alive on IL2CPP, so stop scene changes unloading it
+            // the mod's own references don't keep it alive on IL2CPP (SPT 5.0), so stop scene changes unloading it
             texture.hideFlags = HideFlags.DontUnloadUnusedAsset;
 
             Vector2 spot = default;
@@ -195,18 +186,9 @@ namespace BetterCursors
         private static Texture2D ToTexture(Rgba32[] pixels, int w, int h)
         {
             var texture = new Texture2D(w, h, TextureFormat.RGBA32, false);
-            var colours = new Il2CppStructArray<Color32>(pixels.Length);
-            MemoryMarshal.Cast<Rgba32, Color32>(pixels).CopyTo(colours.AsSpan());
-            texture.SetPixels32(colours);
+            Pixels.Set(texture, pixels);
             texture.Apply(false, false);
             return texture;
-        }
-
-        private static Rgba32[] FromColours(Il2CppStructArray<Color32> colours)
-        {
-            var pixels = new Rgba32[colours.Length];
-            MemoryMarshal.Cast<Color32, Rgba32>(colours.AsSpan()).CopyTo(pixels);
-            return pixels;
         }
 
         private static void Multiply(Rgba32[] pixels, Rgba32 c)
@@ -270,7 +252,7 @@ namespace BetterCursors
         private static Rgba32[] ReadPixels(Texture2D source, int w, int h)
         {
             if (source.isReadable)
-                return FromColours(source.GetPixels32());
+                return Pixels.Get(source);
 
             // game textures aren't readable
             var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Default);
@@ -282,7 +264,7 @@ namespace BetterCursors
                 RenderTexture.active = rt;
                 copy.ReadPixels(new Rect(0, 0, w, h), 0, 0);
                 copy.Apply(false, false);
-                return FromColours(copy.GetPixels32());
+                return Pixels.Get(copy);
             }
             finally
             {
@@ -290,6 +272,19 @@ namespace BetterCursors
                 RenderTexture.ReleaseTemporary(rt);
                 Object.Destroy(copy);
             }
+        }
+
+        // Export set to true in the config file: SettingChanged doesn't fire for values read at startup,
+        // so the first cursor the game sets runs it.
+        public static void ExportAtStart()
+        {
+            if (_started)
+                return;
+            _started = true;
+            if (!Plugin.Export.Value)
+                return;
+            Plugin.Export.Value = false;
+            ExportGame();
         }
 
         public static void ExportGame()
@@ -312,7 +307,7 @@ namespace BetterCursors
 
                 var source = data.Texture;
                 int w = source.width, h = source.height;
-                File.WriteAllBytes(Path.Combine(folder, pair.Value + ".png"), Png.Encode(ReadPixels(source, w, h), w, h));
+                File.WriteAllBytes(Path.Combine(folder, pair.Value + ".png"), Pixels.ToPng(ReadPixels(source, w, h), w, h));
 
                 var hot = data.HotSpot;
                 lines.Add(string.Format(CultureInfo.InvariantCulture, "{0} = {1:0.####}, {2:0.####}", pair.Value, hot.x / w, hot.y / h));

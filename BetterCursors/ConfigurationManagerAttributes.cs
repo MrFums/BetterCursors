@@ -1,3 +1,6 @@
+using System;
+using BepInEx.Configuration;
+
 namespace BetterCursors
 {
     // Read by name by the BepInEx Configuration Manager (F12).
@@ -5,5 +8,6 @@ namespace BetterCursors
     {
         public int? Order;
         public bool? IsAdvanced;
+        public Action<ConfigEntryBase> CustomDrawer;
     }
 }

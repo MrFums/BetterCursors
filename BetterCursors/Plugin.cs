@@ -1,11 +1,8 @@
 using System;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using BepInEx;
 using BepInEx.Configuration;
-using BepInEx.Logging;
-using BepInEx.Unity.IL2CPP;
 using HarmonyLib;
 
 namespace BetterCursors
@@ -23,34 +20,32 @@ namespace BetterCursors
     }
 
     [BepInPlugin(Guid, Name, Version)]
-    [BepInDependency("com.sptushonka.core", BepInDependency.DependencyFlags.SoftDependency)]
-    public class Plugin : BasePlugin
+    public partial class Plugin
     {
         public const string Guid = "com.fums.bettercursors";
         public const string Name = "Fums-BetterCursors";
-        public const string Version = "1.0.0";
+        public const string Version = "1.1.0";
 
         internal const string Off = "Off";
         internal const string Game = "Game";
 
-        internal static new ManualLogSource Log;
         internal static string CursorsFolder;
 
         internal static ConfigEntry<string> Set;
         internal static ConfigEntry<int> Size;
         internal static ConfigEntry<DrawMode> Mode;
         internal static ConfigEntry<HoverStyle> Hover;
-        internal static ConfigEntry<string> Colour;
-        internal static ConfigEntry<string> HoverColour;
+        internal static ColourEntry Colour;
+        internal static ColourEntry HoverColour;
         internal static ConfigEntry<bool> Export;
 
         internal static Rgba32 Tint;
         internal static Rgba32 HoverTint;
 
-        public override void Load()
+        // called by BepInEx's own entry point, which each SPT version has its own of (Plugin.Spt5.cs, Plugin.Spt41.cs)
+        private void Setup(string dll)
         {
-            Log = base.Log;
-            CursorsFolder = Path.Combine(Path.GetDirectoryName(typeof(Plugin).Assembly.Location) ?? "", "cursors");
+            CursorsFolder = Path.Combine(Path.GetDirectoryName(dll) ?? "", "cursors");
 
             var sets = Directory.Exists(CursorsFolder)
                 ? Directory.GetDirectories(CursorsFolder).Select(Path.GetFileName).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToArray()
@@ -88,8 +83,8 @@ namespace BetterCursors
                 + "and dark outlines stay dark, so white leaves it as drawn.",
                 96, c => Tint = c);
             HoverColour = BindColour("Hover colour", "#FFAA3C",
-                "The cursor's colour when it's over something you can click, such as an item or a button. "
-                + "Only used when Hover style is Normal.",
+                "Does nothing when Hover style is Hand. "
+                + "With Normal, it's the cursor's colour when it's over something you can click, such as an item or a button.",
                 95, c => HoverTint = c);
             Export = Config.Bind("3. Tools", "Export game cursors", false,
                 new ConfigDescription("Tick to save the game's own cursors as PNG files into cursors/Game Export, "
@@ -102,7 +97,7 @@ namespace BetterCursors
             var harmony = new Harmony(Guid);
             try
             {
-                CursorSet.CheckLayout();
+                Pixels.CheckLayout();
                 CursorPatches.Apply(harmony);
             }
             catch (Exception e)
@@ -126,39 +121,6 @@ namespace BetterCursors
                 CursorSet.ExportGame();
             };
             Log.LogInfo($"{Name} {Version} loaded, {sets.Length} cursor set(s) found.");
-        }
-
-        private ConfigEntry<string> BindColour(string key, string fallback, string description, int order, Action<Rgba32> store)
-        {
-            var entry = Config.Bind("2. Colour", key, fallback,
-                new ConfigDescription(description + " Hex, like " + fallback + ".",
-                    null,
-                    new ConfigurationManagerAttributes { Order = order }));
-            var defaultColour = ParseHex(fallback, default, null);
-
-            // registered before the cache is rebuilt in Changed(), so the new colour is in place first
-            void Read() => store(ParseHex(entry.Value, defaultColour, key));
-            entry.SettingChanged += (_, _) => Read();
-            Read();
-            return entry;
-        }
-
-        // #RRGGBB, or #RRGGBBAA with the alpha ignored (the form 1.x saved), the # optional.
-        // Anything else falls back to the default colour.
-        internal static Rgba32 ParseHex(string text, Rgba32 fallback, string key)
-        {
-            string hex = (text ?? "").Trim().TrimStart('#');
-            if ((hex.Length == 6 || hex.Length == 8)
-                && uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint value))
-            {
-                if (hex.Length == 8)
-                    value >>= 8;
-                return new Rgba32((byte)(value >> 16), (byte)(value >> 8), (byte)value, 255);
-            }
-
-            if (key != null)
-                Log.LogWarning($"\"{text}\" isn't a colour for {key}, using the default. Use hex like #4DA3FF.");
-            return fallback;
         }
 
         private static void Changed()

@@ -1,25 +1,9 @@
 using System;
 using System.IO;
 using System.IO.Compression;
-using System.Runtime.InteropServices;
 
 namespace BetterCursors
 {
-    // Same byte layout as UnityEngine.Color32, so arrays can be copied across in one go.
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct Rgba32
-    {
-        public byte R, G, B, A;
-
-        public Rgba32(byte r, byte g, byte b, byte a)
-        {
-            R = r;
-            G = g;
-            B = b;
-            A = a;
-        }
-    }
-
     // PNG reading and writing in plain C#. The game's own ImageConversion.LoadImage can't be
     // called on SPT 5.0 (its engine call isn't mapped), so cursor sets are decoded here.
     // Pixels are stored bottom row first, the way Unity's GetPixels32/SetPixels32 expect.

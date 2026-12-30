@@ -1,34 +1,48 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <!-- SPT 5.0: the game is IL2CPP, so it's a BepInEx 6 plugin on .NET 10, built against the interop assemblies BepInEx
+       makes on the game's first start. SPT 4.1: a BepInEx 5 plugin on .NET Standard 2.1.
+       Which one: -p:Spt, see Directory.Build.props. -->
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework Condition="'$(SptIs5)' == 'true'">net10.0</TargetFramework>
+    <TargetFramework Condition="'$(SptIs41)' == 'true'">netstandard2.1</TargetFramework>
     <AssemblyName>BetterCursors</AssemblyName>
     <RootNamespace>BetterCursors</RootNamespace>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
-    <Version>1.0.0</Version>
-    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <Version>1.1.0</Version>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <DebugType>none</DebugType>
+    <!-- Don't put this PC's folder path into the built DLL. -->
     <PathMap>$(MSBuildProjectDirectory)=/_/</PathMap>
-
-    <!-- spt-path.txt is gitignored, so this PC's SPT folder stays out of the repo -->
-    <SPTPath Condition="'$(SPTPath)' == '' And Exists('$(MSBuildThisFileDirectory)..\spt-path.txt')">$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\spt-path.txt').Trim())</SPTPath>
-    <BepInEx>$(SPTPath)\BepInEx</BepInEx>
+    <!-- Keep the git commit out of the version, so the DLL is the same for the same source. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <BepInEx>$(SPTPath)/BepInEx</BepInEx>
+    <Managed>$(SPTPath)/EscapeFromTarkov_Data/Managed</Managed>
   </PropertyGroup>
 
   <ItemGroup>
-    <None Remove="cursors\**" />
+    <None Remove="cursors/**" />
   </ItemGroup>
 
-  <ItemGroup>
-    <Reference Include="$(BepInEx)\core\BepInEx.Core.dll" Private="false" />
-    <Reference Include="$(BepInEx)\core\BepInEx.Unity.IL2CPP.dll" Private="false" />
-    <Reference Include="$(BepInEx)\core\Il2CppInterop.Runtime.dll" Private="false" />
-    <Reference Include="$(BepInEx)\core\Il2CppInterop.Common.dll" Private="false" />
-    <Reference Include="$(BepInEx)\core\0Harmony.dll" Private="false" />
-    <Reference Include="$(BepInEx)\interop\*.dll" Private="false" />
+  <ItemGroup Condition="'$(SptIs5)' == 'true'">
+    <Reference Include="$(BepInEx)/core/BepInEx.Core.dll" Private="false" />
+    <Reference Include="$(BepInEx)/core/BepInEx.Unity.IL2CPP.dll" Private="false" />
+    <Reference Include="$(BepInEx)/core/Il2CppInterop.Runtime.dll" Private="false" />
+    <Reference Include="$(BepInEx)/core/Il2CppInterop.Common.dll" Private="false" />
+    <Reference Include="$(BepInEx)/core/0Harmony.dll" Private="false" />
+    <Reference Include="$(BepInEx)/interop/*.dll" Private="false" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(SptIs41)' == 'true'">
+    <Reference Include="$(BepInEx)/core/BepInEx.dll" Private="false" />
+    <Reference Include="$(BepInEx)/core/0Harmony.dll" Private="false" />
+    <Reference Include="$(Managed)/Assembly-CSharp.dll" Private="false" />
+    <Reference Include="$(Managed)/UnityEngine.dll" Private="false" />
+    <Reference Include="$(Managed)/UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="$(Managed)/UnityEngine.ImageConversionModule.dll" Private="false" />
+    <Reference Include="$(Managed)/UnityEngine.IMGUIModule.dll" Private="false" />
   </ItemGroup>
 
 </Project>

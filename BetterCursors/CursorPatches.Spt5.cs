@@ -8,7 +8,6 @@ namespace BetterCursors
     internal static class CursorPatches
     {
         private static ECursorType _before;
-        private static bool _started;
         private static bool _shown;
 
         // On SPT 5.0 the game's native code has SetCursor(CursorData) built into SetCursor(ECursorType),
@@ -30,17 +29,8 @@ namespace BetterCursors
 
         private static void SetCursorPostfix(ECursorType type)
         {
-            if (!_started)
-            {
-                // the game's cursors are loaded by now. Export set in the config file runs here,
-                // since SettingChanged doesn't fire for values read at startup
-                _started = true;
-                if (Plugin.Export.Value)
-                {
-                    Plugin.Export.Value = false;
-                    CursorSet.ExportGame();
-                }
-            }
+            // the game's cursors are loaded by now
+            CursorSet.ExportAtStart();
 
             if (Plugin.Set.Value == Plugin.Off)
                 return;
